@@ -26,7 +26,6 @@ import xbmcaddon
 import xbmcgui
 from bs4 import BeautifulSoup
 from xml.etree.ElementTree import fromstring
-from demjson import demjson
 
 import util
 import resolver
@@ -35,6 +34,18 @@ from provider import ContentProvider
 
 
 __addon__ = xbmcaddon.Addon()
+
+
+# suffixes in the order of vHash, see vPa and vFa in https://www.mojevideo.sk/v.js
+QUALITIES = [('.mp4', 480), ('_lq.mp4', 360), ('_hd.mp4', 720), ('_fhd.mp4', 1080), ('_2k.mp4', 1440), ('_4k.webm', 2160)]
+
+
+class MojevideoException(ResolveException):
+    """stream.resolver reads the text from the `message` attribute"""
+
+    def __init__(self, message):
+        ResolveException.__init__(self, message)
+        self.message = message
 
 
 class MojevideoContentProvider(ContentProvider):
@@ -171,7 +182,7 @@ class MojevideoContentProvider(ContentProvider):
         item['url'] = '#newest#'
         result.append(item)
 
-        data = util.request(self.base_url + '/kategorie/')
+        data = util.request(self._url('/kategorie/'))
         data = util.substr(data, '<ul id="cat"', '</div>')
         pattern = '<a href="(?P<url>[^"]+)" title="(?P<name>[^"]+)">'
         for m in re.finditer(pattern, data, re.IGNORECASE | re.DOTALL):
@@ -185,7 +196,7 @@ class MojevideoContentProvider(ContentProvider):
         if (over18 == 'true'):
             item = self.dir_item()
             item['title'] = 'erotika'
-            item['url'] = self.base_url + '/erotika'
+            item['url'] = self._url('/erotika')
             result.append(item)
         return result
 
@@ -305,43 +316,34 @@ class MojevideoContentProvider(ContentProvider):
         return result
 
     def resolve(self, item, captcha_cb=None, select_cb=None):
-        result = []
-        resolved = []
-        item = item.copy()
         url = self._url(item['url'])
         data = util.request(url)
-        print('data start ----')
-        print(data)
-        print('data end ----')
+        if not isinstance(data, str):
+            # error page (404)
+            raise MojevideoException('Video nie je dostupné.')
 
-        vid = re.search('vId=([0-9]+)', data).group(1)
-        cache_id = re.search(r"vCa='(cache[0-9]+)'", data).group(1)
-        cache_id = cache_id.replace('02', '01')
-        expires = re.search(r"vEx='([0-9]+)'", data).group(1)
-        v36 = re.search(r"v36='([0-9]+)'", data).group(1)
-        vHashes = re.search(r"vHash=\[([^]]+)']", data).group(1).replace("'", '').split(',')
-        quality_sfixes = ['', '_lq', '_hd', '_fhd', '2k', '4k']
-        
-        # this has no effect
-        # selected_quality = 0
-        # selected_quality = int(__addon__.getSetting('quality'))
-        # do not resolve quality if we only have one or two streams
-        # and always go with the first stream ("normal" quality)
-        if len(vHashes) <= 2:
-            video_url = 'https://{cache}.mojevideo.sk/securevideos69/{v36}.mp4?md5={hash_value}&expires={expires}'.format(cache=cache_id, v36=v36, hash_value=vHashes[0], expires=expires)
-            item = self.video_item()
-            item['url'] = video_url
-            item['quality'] = 0
-            item['surl'] = video_url
-            return [item]
+        cache_id = re.search(r"vCa='(cache[0-9]+)'", data)
+        expires = re.search(r"vEx='([0-9]+)'", data)
+        v36 = re.search(r"v36='([0-9]+)'", data)
+        hashes = re.search(r"vHash=\[([^]]+)\]", data)
+        if not (cache_id and expires and v36 and hashes):
+            raise MojevideoException('Video nie je dostupné.')
+        cache_id = cache_id.group(1).replace('02', '01')
 
-        # with > 2 streams use the best quality available
-        for q_index, hash_value in enumerate(vHashes):
-            quality_sfix = quality_sfixes[q_index]
-            video_url = 'https://{cache}.mojevideo.sk/securevideos69/{v36}{quality_sfix}.mp4?md5={hash_value}&expires={expires}'.format(cache=cache_id, v36=v36, quality_sfix=quality_sfix, hash_value=hash_value, expires=expires)
-            item = self.video_item()
-            item['url'] = video_url
-            item['quality'] = q_index
-            item['surl'] = video_url
-            result.append(item)
-        return result
+        result = []
+        for (suffix, quality), hash_value in zip(QUALITIES, re.findall(r"'([^']*)'", hashes.group(1))):
+            if not hash_value:
+                continue
+            stream = self.video_item()
+            stream['title'] = 'mojevideo.sk'
+            stream['url'] = 'https://%s.mojevideo.sk/securevideos69/%s%s?md5=%s&expires=%s' % (
+                cache_id, v36.group(1), suffix, hash_value, expires.group(1))
+            stream['quality'] = '%dp' % quality
+            # streams with the same surl are qualities of one video
+            stream['surl'] = url
+            result.append(stream)
+        if not result:
+            raise MojevideoException('Video nie je dostupné.')
+        # best quality first, stream.resolver relies on the order
+        result.sort(key=lambda i: int(i['quality'][:-1]), reverse=True)
+        return select_cb(result) if select_cb else result

@@ -106,8 +106,3 @@ msgstr "Súvisiace videá"
 msgctxt "#30070"
 msgid "Over 18"
 msgstr "18+"
-
-msgctxt "#31000"
-msgid "Usage of plugin is tracked whenever you play or download video."
-msgstr "Použitie tohto doplnku je zaznamenané vždy pri prehraní alebo stiahnutí videa."
-
