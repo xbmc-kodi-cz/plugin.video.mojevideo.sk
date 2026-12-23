@@ -19,25 +19,37 @@
 # */
 
 import html
-import re
-import urllib.request, urllib.error, urllib.parse
+import http.client
 import http.cookiejar
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+
 import xbmcaddon
 import xbmcgui
 from bs4 import BeautifulSoup
-from xml.etree.ElementTree import fromstring
 
-import util
-import resolver
-from provider import ResolveException
 from provider import ContentProvider
+from provider import ResolveException
 
 
 __addon__ = xbmcaddon.Addon()
+__language__ = __addon__.getLocalizedString
 
+USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0'
+TIMEOUT = 20
 
-# suffixes in the order of vHash, see vPa and vFa in https://www.mojevideo.sk/v.js
+# the host and suffixes (in the order of vHash) are hardcoded in https://www.mojevideo.sk/v.js,
+# see vU, vPa and vFa
+STREAM_URL = 'https://cache01.mojevideo.sk/securevideos69/%s%s?md5=%s&expires=%s'
 QUALITIES = [('.mp4', 480), ('_lq.mp4', 360), ('_hd.mp4', 720), ('_fhd.mp4', 1080), ('_2k.mp4', 1440), ('_4k.webm', 2160)]
+
+TOP_LISTS = [(30061, '/najlepsie/'), (30062, '/najoblubenejsie/'),
+             (30063, '/najpozeranejsie/'), (30064, '/najdiskutovanejsie/')]
+
+# newest and top lists, search results, categories
+VIDEOS = '#browsing_main > li, #search_main > li, .b_res'
 
 
 class MojevideoException(ResolveException):
@@ -52,298 +64,169 @@ class MojevideoContentProvider(ContentProvider):
     def __init__(self, username=None, password=None, filter=None,
                  tmp_dir='/tmp'):
         ContentProvider.__init__(self, 'mojevideo.sk',
-                                 'http://www.mojevideo.sk',
+                                 'https://www.mojevideo.sk',
                                  username, password, filter, tmp_dir)
-        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.LWPCookieJar()))
-        urllib.request.install_opener(opener)
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        # actions from the context menu and the root directory
+        self.actions = {'newest': self.list_videos,
+                        'related': self.list_related,
+                        'comments': self.show_comments,
+                        'show_plot': self.show_plot}
 
     def capabilities(self):
         return ['categories', 'resolve', 'search']
 
+    def _url(self, url):
+        return urllib.parse.urljoin(self.base_url, url)
+
+    def _request(self, url):
+        # links on the site contain unescaped characters, e.g. /srch/žena/
+        url = urllib.parse.quote(self._url(url), safe='/:?=&()')
+        self.info('request: ' + url)
+        request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
+        try:
+            with self.opener.open(request, timeout=TIMEOUT) as response:
+                return response.read().decode('utf-8', 'replace')
+        except urllib.error.HTTPError as e:
+            self.error('%s: %s' % (url, e))
+            raise MojevideoException(__language__(30066 if e.code == 404 else 30067))
+        except (OSError, http.client.HTTPException) as e:
+            self.error('%s: %s' % (url, e))
+            raise MojevideoException(__language__(30067))
+
+    def _soup(self, url):
+        return BeautifulSoup(self._request(url), 'html.parser')
+
     def list(self, url):
-        if url.find("#related#") == 0:
-            return self.list_related(util.request(self._url(url[9:])))
-        elif url.find("#newest#") == 0:
-            return self.list_newest(util.request(self._url(url[8:])))
-        elif url.find("#comments#") == 0:
-            return self.show_comments(self._url(url[10:]))
-        elif url.find("#show_plot#") == 0:
-            return self.show_plot(self._url(url[11:]))
-        elif "srch/" in url:
-            return self.list_searchresults(util.request(self._url(url)))
-        else:
-            return self.list_content(util.request(self._url(url)), self._url(url))
+        action = re.match('#([a-z_]+)#(.*)', url)
+        if action:
+            return self.actions[action.group(1)](action.group(2))
+        return self.list_videos(url)
 
     def search(self, keyword):
-        return self.list_searchresults(util.request(self._url('/srch/' + urllib.parse.quote(keyword))))
-
-    def base36encode(self, number, alphabet='0123456789abcdefghijklmnopqrstuvwxyz'):
-        """Converts an integer to a base36 string."""
-        if not isinstance(number, int):
-            raise TypeError('number (%s) must be an integer' % number)
-        base36 = ''
-        sign = ''
-        if number < 0:
-            sign = '-'
-            number = -number
-        if 0 <= number < len(alphabet):
-            return sign + alphabet[number]
-        while number != 0:
-            number, i = divmod(number, len(alphabet))
-            base36 = alphabet[i] + base36
-        return sign + base36
-
-    def base36decode(self, number):
-        return int(number, 36)
-
-    def fetch_page(self, page):
-        req = urllib.request.Request(page)
-        resp = urllib.request.urlopen(req)
-        httpdata = resp.read().decode('utf-8')
-        resp.close()
-        return httpdata
-
-    def show_comments(self, page):
-        data = BeautifulSoup(self.fetch_page(page), 'html.parser')
-        for script in data.select('script'):
-            if re.match(r'/v[0-9].js', str(script.get('src'))):
-                break
-        fa = re.search("fa='([^']+)'", str(data)).group(1)
-        # print('fa={}'.format(fa))
-        comment_page = BeautifulSoup(self.fetch_page('https://www.mojevideo.sk/f_xmlhttp.php?p={0}'.format(fa)), 'html.parser')
-        comments = ''
-        for comment in comment_page.select('.tp'):
-            comment_author = html.unescape(comment.previousSibling.previousSibling.a.text)
-            comment_date = comment.previousSibling.previousSibling.span.text
-            comment_text = html.unescape(comment.text)
-            indent = (len(list(comment.parents)) - 4)* ' '
-            comments += '{indent}[B]{comment_author}[/B] {comment_date}\n{indent}{comment_text}\n\n'.format(indent=indent, comment_author=comment_author, comment_date=comment_date, comment_text=comment_text)
-        xbmcgui.Dialog().textviewer('Komentáre', comments)
-        return []
-
-    def show_plot(self, page):
-        pagenum = self.base36encode(int(page.split('/')[4], 16))
-        data = util.request('https://m.mojevideo.sk/%s' % pagenum)
-        data = util.substr(data, '<div id="video_info">', '<div id="video_stats">')
-        print(data)
-        plot = re.search(r'<p>(.*?)</p>', data, re.DOTALL)
-        if plot:
-            plot = plot.group(1)
-        else:
-            plot = '-- undefined --'
-        plot = plot.replace('<br />', '')
-        plot = html.unescape(plot)
-        xbmcgui.Dialog().textviewer('Popis', plot)
-        return []
-
-    def list_searchresults(self, page, url=None):
-        result = []
-        if not url:
-            url = self.base_url
-        data = util.substr(page, '<ul id="search_', '<div id="nv">')
-        pattern = '<a href="(?P<url>/video/[^"]+)" title="(?P<title>[^"]+)">.*?<img src="(?P<img>[^"]+)" alt="[^"]*"(?P<id>[^>]*)>.*?<span>(?P<duration>[^<]+)</span>.*?<p class="c">(?P<plot>[^<]*)<'
-        for m in re.finditer(pattern, data, re.IGNORECASE | re.DOTALL):
-            over18 = __addon__.getSetting('over18')
-            if 'id="im' in m.group('id') and not (over18 == 'true'):
-                continue
-            item = self.video_item()
-            item['title'] = html.unescape(m.group('title'))
-            item['img'] = 'https:' + m.group('img')
-            item['url'] = m.group('url')
-            item['duration'] = self.mmss_to_seconds(m.group('duration'))
-            item['plot'] = html.unescape(m.group('plot'))
-            item['info'] = html.unescape(m.group('plot'))
-            item['menu'] = {'$30060': {'list': '#related#' + item['url'],
-                                       'action-type': 'list'},
-                            'Komentáre': {'list': '#comments#' + item['url'],
-                                          'action-type': 'show_comments'}
-                            }
-            self._filter(result, item)
-
-        data = util.substr(page, '<div id="nv">', '<div class="r">')
-        n = re.search('<a href="(?P<url>[^"]+)"[^>]+>ďalej', page)
-        if n:
-            item = self.dir_item()
-            item['type'] = 'next'
-            item['url'] = n.group('url')
-            result.append(item)
-        n = re.search('<a href="(?P<url>[^"]+)"[^>]+>späť', page)
-        if n:
-            item = self.dir_item()
-            item['type'] = 'prev'
-            item['url'] = n.group('url')
-            result.append(item)
-        return result
+        # the site does not support these characters
+        keyword = re.sub(r'[/\\?#&]+', ' ', keyword).strip()
+        if not keyword:
+            return []
+        return self.list_videos('/srch/%s/' % keyword)
 
     def categories(self):
-        result = []
-        item = self.dir_item()
-        item['type'] = 'new'
-        item['url'] = '#newest#'
-        result.append(item)
-
-        data = util.request(self._url('/kategorie/'))
-        data = util.substr(data, '<ul id="cat"', '</div>')
-        pattern = '<a href="(?P<url>[^"]+)" title="(?P<name>[^"]+)">'
-        for m in re.finditer(pattern, data, re.IGNORECASE | re.DOTALL):
-            if m.group('url') == '#':
-                break
-            item = self.dir_item()
-            item['title'] = html.unescape(m.group('name'))
-            item['url'] = m.group('url')
-            result.append(item)
-        over18 = __addon__.getSetting('over18')
-        if (over18 == 'true'):
-            item = self.dir_item()
-            item['title'] = 'erotika'
-            item['url'] = self._url('/erotika')
-            result.append(item)
+        result = [self.dir_item(url='#newest#', type='new')]
+        for label, url in TOP_LISTS:
+            result.append(self.dir_item(__language__(label), url))
+        for link in self._soup('/kategorie/').select('#cat a[href^="/"]'):
+            result.append(self.dir_item(link['title'], link['href']))
+        if self._over18():
+            result.append(self.dir_item('erotika', '/erotika/'))
         return result
 
-    def list_content(self, page, url=None):
+    def list_videos(self, url):
+        soup = self._soup(url)
         result = []
-        if not url:
-            url = self.base_url
-        data = util.substr(page, '<div id="cntnt">', '<div id="fc">')
-        pattern = '<a href="(?P<url>/video/[^"]+)"[^<]*<img src="(?P<img>[^"]+)" alt="(?P<title>[^"]+)".*?<div>(?P<duration>[^<]+)<'
-        # pattern = '<a href="(?P<url>/video/[^"]+)" title="(?P<title>[^"]+)".*?<img src="(?P<img>[^"]+?)"(?P<id>.*?)<span>(?P<duration>[^<]+)</span>.*?</div>.*?<p class="c">(?P<plot>[^<]+)<'
-        for m in re.finditer(pattern, data, re.IGNORECASE | re.DOTALL):
-            item = self.video_item()
-            item['title'] = html.unescape(m.group('title'))
-            item['img'] = 'https:' + m.group('img')
-            item['url'] = m.group('url')
-            item['duration'] = self.mmss_to_seconds(m.group('duration'))
-            item['menu'] = {'$30060': {'list': '#related#' + item['url'],
-                                       'action-type': 'list'},
-                            'Komentáre': {'list': '#comments#' + item['url'],
-                                          'action-type': 'show_comments'},
-                            'Popis': {'list': '#show_plot#' + item['url'],
-                                      'action-type': 'show_plot'}
-                            }
-            self._filter(result, item)
-
-        n = re.search('<a href="(?P<url>[^"]+)"[^>]+>Ďalej', page)
-        if n:
-            item = self.dir_item()
-            item['type'] = 'next'
-            item['url'] = n.group('url')
-            result.append(item)
-        n = re.search('<a href="(?P<url>[^"]+)">Späť', page)
-        if n:
-            item = self.dir_item()
-            item['type'] = 'prev'
-            item['url'] = n.group('url')
-            result.append(item)
-
+        for element in soup.select(VIDEOS):
+            item = self._video(element)
+            if item:
+                self._filter(result, item)
+        for item_type, title, text in (('next', 'nasledujúca strana', 'Ďalej'), ('prev', 'predošlá strana', 'Späť')):
+            link = soup.find('a', title=title) or soup.find('a', string=text)
+            if link:
+                result.append(self.dir_item(url=link['href'], type=item_type))
         return result
 
-    def mmss_to_seconds(self, mmss):
-        hours = 0
-        if len(mmss.split(':')) > 2:
-            hours, minutes, seconds = [int(x) for x in mmss.split(':')]
-        else:
-            minutes, seconds = [int(x) for x in mmss.split(':')]
-        return (hours * 3600 + minutes * 60 + seconds)
-
-    def list_newest(self, page, url=None):
+    def list_related(self, url):
         result = []
-        if not url:
-            url = self.base_url
-        data = util.substr(page, '<ul id="browsing_main">', '<div id="fc">')
-        pattern = '<a href="(?P<url>/video/[^"]+)" title="(?P<title>[^"]+)">.*?<img src="(?P<img>[^"]+)" alt="[^"]*"(?P<id>[^>]*)>.*?<span>(?P<duration>[^<]+)</span>.*?<p class="c">(?P<plot>[^<]*)<'
-        for m in re.finditer(pattern, data, re.IGNORECASE | re.DOTALL):
-            item = self.video_item()
-            over18 = __addon__.getSetting('over18')
-            if 'id="im' in m.group('id') and not (over18 == 'true'):
-                continue
-            item['title'] = html.unescape(m.group('title'))
-            item['img'] = 'https:' + m.group('img')
-            item['url'] = m.group('url')
-            item['plot'] = html.unescape(m.group('plot'))
-            item['info'] = html.unescape(m.group('plot'))
-            item['duration'] = self.mmss_to_seconds(m.group('duration'))
-            item['menu'] = {'$30060': {'list': '#related#' + item['url'],
-                                       'action-type': 'list'},
-                            'Komentáre': {'list': '#comments#' + item['url'],
-                                          'action-type': 'show_comments'},
-                            'Popis': {'list': '#show_plot#' + item['url'],
-                                      'action-type': 'show_plot'}
-                            }
-            self._filter(result, item)
-
-        n = re.search('<a href="(?P<url>[^"]+)"[^>]+>Ďalej', page)
-        if n:
-            item = self.dir_item()
-            item['type'] = 'next'
-            item['url'] = n.group('url')
-            result.append(item)
-        n = re.search('<a href="(?P<url>[^"]+)">Späť', page)
-        if n:
-            item = self.dir_item()
-            item['type'] = 'prev'
-            item['url'] = n.group('url')
-            result.append(item)
-
-        k = re.search('<a href="(?P<url>[^"]+)" title="nasledujúca strana" rel="next"', page)
-        n = re.search('<a href="(?P<url>[^"]+)" title="predošlá strana" rel="prev"', page)
-        if k:
-            item = self.dir_item()
-            item['type'] = 'next'
-            item['url'] = '#newest#' + k.group('url')
-            result.append(item)
-        if n:
-            item = self.dir_item()
-            item['type'] = 'prev'
-            if n.group('url') in '//www.mojevideo.sk/':
-                item['url'] = '#newest#'
-            else:
-                item['url'] = '#newest#' + n.group('url')
-            result.append(item)
+        for element in self._soup(url).select('#video_sim li'):
+            item = self._video(element)
+            if item:
+                self._filter(result, item)
         return result
 
-    def list_related(self, page):
-        result = []
-        data = util.substr(page,
-                           '<div id="video_sim">',
-                           '</div')
-        pattern = '<a href="(?P<url>[^"]+)"[^<]*<img.*?src="(?P<img>[^"]+)" alt="(?P<title>[^"]+)"'
-        for m in re.finditer(pattern, data, re.IGNORECASE | re.DOTALL):
-            item = self.video_item()
-            item['title'] = html.unescape(m.group('title'))
-            item['img'] = 'https:' + m.group('img')
-            item['url'] = m.group('url')
-            self._filter(result, item)
-        return result
+    def _over18(self):
+        return __addon__.getSetting('over18') == 'true'
+
+    def _video(self, element):
+        """Returns None if the element is not a video or it should be hidden"""
+        link = element.select_one('a[href^="/video/"]')
+        img = element.select_one('img[alt]')
+        if not (link and img):
+            return None
+        # images of adult videos have an id, the site covers them by a script
+        if img.get('id', '').startswith('im') and not self._over18():
+            return None
+
+        item = self.video_item(link['href'], self._url(img['src']))
+        item['title'] = html.unescape(img['alt'])
+        duration = element.select_one('.imfl > span, .b_im > div')
+        if duration:
+            item['duration'] = self._seconds(duration.get_text())
+        plot = element.select_one('p.c')
+        if plot:
+            item['plot'] = self._text(plot)
+
+        item['menu'] = {'$30060': {'list': '#related#' + item['url'], 'action-type': 'list'}}
+        author = element.select_one('a[href^="/u/"]')
+        if author:
+            item['menu']['$30065'] = {'list': author['href'], 'action-type': 'list'}
+        item['menu']['$30068'] = {'list': '#comments#' + item['url'], 'action-type': 'show_comments'}
+        item['menu']['$30069'] = {'list': '#show_plot#' + item['url'], 'action-type': 'show_plot'}
+        return item
+
+    def _text(self, element):
+        # some entities are escaped twice
+        return html.unescape(element.get_text()).replace('\r', '').strip()
+
+    def _seconds(self, duration):
+        """Converts [hh:]mm:ss, returns 0 for anything else"""
+        if not re.match(r'\s*\d+(:\d+){1,2}\s*$', duration):
+            return 0
+        seconds = 0
+        for part in duration.split(':'):
+            seconds = seconds * 60 + int(part)
+        return seconds
+
+    def show_comments(self, url):
+        token = re.search(r"\bfa='([^']+)'", self._request(url))
+        if not token:
+            raise MojevideoException(__language__(30066))
+        comments = []
+        for comment in self._soup('/f_xmlhttp.php?p=' + token.group(1)).select('.tp'):
+            header = comment.find_previous_sibling('div', class_='hdiv')
+            # every level of replies is wrapped in a bordered div
+            indent = '    ' * len(comment.find_parents('div', style=re.compile('^border-width')))
+            comments.append('{0}[B]{1}[/B] {2}\n{0}{3}\n'.format(
+                indent, self._text(header.a), self._text(header.span), self._text(comment)))
+        xbmcgui.Dialog().textviewer(__language__(30068), '\n'.join(comments) or __language__(30071))
+        return []
+
+    def show_plot(self, url):
+        plot = self._soup(url).select_one('#video-comment > p')
+        xbmcgui.Dialog().textviewer(__language__(30069), self._text(plot) if plot else __language__(30072))
+        return []
 
     def resolve(self, item, captcha_cb=None, select_cb=None):
         url = self._url(item['url'])
-        data = util.request(url)
-        if not isinstance(data, str):
-            # error page (404)
-            raise MojevideoException('Video nie je dostupné.')
+        data = self._request(url)
 
-        cache_id = re.search(r"vCa='(cache[0-9]+)'", data)
-        expires = re.search(r"vEx='([0-9]+)'", data)
-        v36 = re.search(r"v36='([0-9]+)'", data)
-        hashes = re.search(r"vHash=\[([^]]+)\]", data)
-        if not (cache_id and expires and v36 and hashes):
-            raise MojevideoException('Video nie je dostupné.')
-        cache_id = cache_id.group(1).replace('02', '01')
+        # a removed video redirects to the search page
+        video_id = re.search(r"\bvId='?([0-9]+)", data) or re.search(r"\bv36='?([0-9]+)", data)
+        expires = re.search(r"\bvEx='?([0-9]+)", data)
+        hashes = re.search(r"\bvHash=\[([^]]+)\]", data)
+        if not (video_id and expires and hashes):
+            raise MojevideoException(__language__(30066))
 
         result = []
         for (suffix, quality), hash_value in zip(QUALITIES, re.findall(r"'([^']*)'", hashes.group(1))):
             if not hash_value:
                 continue
-            stream = self.video_item()
+            stream = self.video_item(STREAM_URL % (video_id.group(1), suffix, hash_value, expires.group(1)),
+                                     quality='%dp' % quality)
             stream['title'] = 'mojevideo.sk'
-            stream['url'] = 'https://%s.mojevideo.sk/securevideos69/%s%s?md5=%s&expires=%s' % (
-                cache_id, v36.group(1), suffix, hash_value, expires.group(1))
-            stream['quality'] = '%dp' % quality
             # streams with the same surl are qualities of one video
             stream['surl'] = url
             result.append(stream)
         if not result:
-            raise MojevideoException('Video nie je dostupné.')
+            raise MojevideoException(__language__(30066))
         # best quality first, stream.resolver relies on the order
         result.sort(key=lambda i: int(i['quality'][:-1]), reverse=True)
         return select_cb(result) if select_cb else result

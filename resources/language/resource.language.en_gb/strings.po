@@ -20,28 +20,8 @@ msgctxt "#30000"
 msgid "Size of search history"
 msgstr ""
 
-msgctxt "#30001"
-msgid "Video is not available, check[CR]whether it works using web page."
-msgstr ""
-
-msgctxt "#30002"
-msgid "Playing this video[CR]is not yet supported."
-msgstr ""
-
-msgctxt "#30003"
-msgid "[B]Latest episodes[/B]"
-msgstr ""
-
-msgctxt "#30004"
-msgid "Choose video source"
-msgstr ""
-
 msgctxt "#30030"
 msgid "Downloads"
-msgstr ""
-
-msgctxt "#30031"
-msgid "Please setup downloads folder"
 msgstr ""
 
 msgctxt "#30032"
@@ -64,10 +44,6 @@ msgctxt "#30036"
 msgid "1%"
 msgstr ""
 
-msgctxt "#30037"
-msgid "Downloads"
-msgstr ""
-
 msgctxt "#30050"
 msgid "Video quality"
 msgstr ""
@@ -84,34 +60,58 @@ msgctxt "#30053"
 msgid "Worst"
 msgstr ""
 
-msgctxt "#30054"
-msgid "720p"
-msgstr ""
-
-msgctxt "#30055"
-msgid "480p"
-msgstr ""
-
-msgctxt "#30056"
-msgid "360p"
-msgstr ""
-
-msgctxt "#30057"
-msgid "1080p"
-msgstr ""
-
-msgctxt "#30058"
-msgid "Filter vp8 videos"
-msgstr ""
-
-msgctxt "#30059"
-msgid "*Play all*"
-msgstr ""
-
 msgctxt "#30060"
 msgid "Related videos"
 msgstr ""
 
+msgctxt "#30061"
+msgid "Best rated"
+msgstr ""
+
+msgctxt "#30062"
+msgid "Favourites"
+msgstr ""
+
+msgctxt "#30063"
+msgid "Most viewed"
+msgstr ""
+
+msgctxt "#30064"
+msgid "Most discussed"
+msgstr ""
+
+msgctxt "#30065"
+msgid "More from this author"
+msgstr ""
+
+msgctxt "#30066"
+msgid "Video is not available."
+msgstr ""
+
+msgctxt "#30067"
+msgid "mojevideo.sk is not available, try again later."
+msgstr ""
+
+msgctxt "#30068"
+msgid "Comments"
+msgstr ""
+
+msgctxt "#30069"
+msgid "Description"
+msgstr ""
+
 msgctxt "#30070"
 msgid "Over 18"
+msgstr ""
+
+msgctxt "#30071"
+msgid "No comments"
+msgstr ""
+
+msgctxt "#30072"
+msgid "No description"
+msgstr ""
+
+msgctxt "#30073"
+msgid "General"
 msgstr ""

@@ -1,3 +1,13 @@
+[B]0.9.5:[/B]
+Add top lists and videos of the same author
+Fix playback of videos with invalid characters on their page
+Fix next page of a search with diacritics
+Fix missing adult videos in newest and truncated plots in search
+Show a message when the website is not available
+Indent replies in comments
+Fix empty category name in settings
+Remove unused vp8 filter setting
+Code cleanup
 [B]0.9.4:[/B]
 Play the best available quality, respect the quality setting
 Fix error message when a video is not available

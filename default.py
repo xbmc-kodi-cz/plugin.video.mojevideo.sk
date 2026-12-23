@@ -19,83 +19,52 @@
 # */
 import os
 import sys
-import xbmc
+
 import xbmcaddon
 import xbmcgui
 import xbmcplugin
-import util
 import xbmcvfs
+
+import util
 import xbmcprovider
 import xbmcutil
-import resolver
+from provider import ResolveException
 
-__scriptid__ = 'plugin.video.mojevideo.sk'
-__scriptname__ = 'mojevideo.sk'
-__addon__ = xbmcaddon.Addon(id=__scriptid__)
-__language__ = __addon__.getLocalizedString
-__settings__ = __addon__.getSetting
+__addon__ = xbmcaddon.Addon()
 
 sys.path.append(os.path.join(__addon__.getAddonInfo('path'), 'resources', 'lib'))
 import mojevideo
-settings = {'downloads': __addon__.getSetting('downloads'), 'quality': __addon__.getSetting('quality'),
-            'keep-searches': __addon__.getSetting('keep-searches')}
 
-
-def vp8_youtube_filter(stream):
-    # some embedded devices running xbmc doesnt have vp8 support, so we
-    # provide filtering ability for youtube videos
-    # ======================================================================
-    #     5: "240p h263 flv container",
-    #      18: "360p h264 mp4 container | 270 for rtmpe?",
-    #      22: "720p h264 mp4 container",
-    #      26: "???",
-    #      33: "???",
-    #      34: "360p h264 flv container",
-    #      35: "480p h264 flv container",
-    #      37: "1080p h264 mp4 container",
-    #      38: "720p vp8 webm container",
-    #      43: "360p h264 flv container",
-    #      44: "480p vp8 webm container",
-    #      45: "720p vp8 webm container",
-    #      46: "520p vp8 webm stereo",
-    #      59: "480 for rtmpe",
-    #      78: "seems to be around 400 for rtmpe",
-    #      82: "360p h264 stereo",
-    #      83: "240p h264 stereo",
-    #      84: "720p h264 stereo",
-    #      85: "520p h264 stereo",
-    #      100: "360p vp8 webm stereo",
-    #      101: "480p vp8 webm stereo",
-    #      102: "720p vp8 webm stereo",
-    #      120: "hd720",
-    #      121: "hd1080"
-    # ======================================================================
-    try:
-        if stream['fmt'] in [38, 44, 45, 46, 100, 101, 102]:
-            return True
-    except KeyError:
-        return False
-    return False
+HANDLE = int(sys.argv[1])
 
 
 class MojevideoXBMCContentProvider(xbmcprovider.XBMCMultiResolverContentProvider):
+    def run(self, params):
+        try:
+            return xbmcprovider.XBMCMultiResolverContentProvider.run(self, params)
+        except ResolveException as e:
+            self._handle_exc(e)
+            xbmcplugin.endOfDirectory(HANDLE, False)
+
     def play(self, item):
         stream = self.resolve(item['url'])
         if not stream:
-            xbmcplugin.setResolvedUrl(int(sys.argv[1]), False, xbmcgui.ListItem())
+            xbmcplugin.setResolvedUrl(HANDLE, False, xbmcgui.ListItem())
             return
-        xbmcplugin.setResolvedUrl(int(sys.argv[1]), True, xbmcgui.ListItem(path=stream['url']))
+        xbmcplugin.setResolvedUrl(HANDLE, True, xbmcgui.ListItem(path=stream['url']))
 
     def do_search(self, what):
         if what in ('', '#'):
             what = xbmcgui.Dialog().input(xbmcutil.__lang__(30003)).strip()
             if not what:
                 # canceled, do not save it to the search history
-                xbmcplugin.endOfDirectory(int(sys.argv[1]), False)
+                xbmcplugin.endOfDirectory(HANDLE, False)
                 return
         xbmcprovider.XBMCMultiResolverContentProvider.do_search(self, what)
 
-xbmcplugin.setContent(int(sys.argv[1]), 'movies')
 
-params = util.params()
-MojevideoXBMCContentProvider(mojevideo.MojevideoContentProvider(tmp_dir=xbmcvfs.translatePath(__addon__.getAddonInfo('profile'))), settings, __addon__).run(params)
+xbmcplugin.setContent(HANDLE, 'movies')
+
+settings = {key: __addon__.getSetting(key) for key in ('downloads', 'quality', 'keep-searches')}
+provider = mojevideo.MojevideoContentProvider(tmp_dir=xbmcvfs.translatePath(__addon__.getAddonInfo('profile')))
+MojevideoXBMCContentProvider(provider, settings, __addon__).run(util.params())

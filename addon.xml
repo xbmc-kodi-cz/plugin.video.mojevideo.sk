@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.mojevideo.sk" name="mojevideo.sk" provider-name="jose1711" version="0.9.4">
+<addon id="plugin.video.mojevideo.sk" name="mojevideo.sk" provider-name="jose1711" version="0.9.5">
 	<requires>
 		<import addon="xbmc.python" version="3.0.0" />
 		<import addon="script.module.stream.resolver" version="1.6.55" />
+		<import addon="script.module.beautifulsoup4" version="4.3.1" />
 	</requires>
 	<extension library="default.py" point="xbmc.python.pluginsource" provides="video">
 		<provides>video</provides>
@@ -18,6 +19,5 @@
 		<assets>
 			<icon>resources/icon.png</icon>
 		</assets>
-		</extension>
-
-	</addon>
+	</extension>
+</addon>
